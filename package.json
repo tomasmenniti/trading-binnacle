@@ -1,0 +1,8 @@
+{
+  "name": "mi-bitacora",
+  "private": true,
+  "scripts": {
+    "install:all": "npm i --prefix server && npm i --prefix client",
+    "dev": "node dev.js"
+  }
+}
