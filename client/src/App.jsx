@@ -52,7 +52,7 @@ function Trade({ t, imgs, open, onToggle, onEdit, onDelete, onClose, onZoom }) {
   const p = pnl(t);
   const shots = SLOTS.filter(([k]) => imgs?.[k]).map(([k, l]) => ({ src: imgs[k], label: l }));
   return (
-    <details open={open}>
+    <details open={open} className={t.closed ? '' : 'live'}>
       <summary onClick={e => { e.preventDefault(); onToggle(t.id); }}>
         <span className="d">{stamp(t.created_at)}</span>
         <b>{t.symbol}</b>
