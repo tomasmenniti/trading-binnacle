@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
 const SLOTS = [['d1', 'Daily'], ['h4', '4h'], ['h1', '1h'], ['m15', '15min'], ['fin', 'Resultado final']];
-const empty = () => ({ symbol: '', side: 'long', leverage: '', qty: '', tps: [], closed: false, imgs: {}, apertura: '', cierre: '' });
+const TAGS = ['Lateral', 'Canal', 'Techo-Piso', 'Piso-Techo'];
+const empty = () => ({ symbol: '', side: 'long', leverage: '', qty: '', tps: [], tags: [], closed: false, imgs: {}, apertura: '', cierre: '' });
 const api = (url, opts) =>
   fetch('/api' + url, { headers: { 'Content-Type': 'application/json' }, ...opts }).then(r => (r.status === 204 ? null : r.json()));
 
@@ -38,14 +39,17 @@ const pnl = t => {
   return tps.length || t.closed ? tps.reduce((s, v) => s + v, 0) : null;
 };
 
-const SORTS = [['date', 'Fecha'], ['symbol', 'Activo'], ['pnl', 'P&L'], ['side', 'Long/Short'], ['leverage', 'Apalancamiento']];
-const GET = { date: t => t.created_at, symbol: t => t.symbol, side: t => t.side, pnl, leverage: t => +t.leverage };
+const SORTS = [['date', 'Fecha'], ['symbol', 'Activo'], ['pnl', 'P&L'], ['side', 'Long/Short'], ['size', 'Tamaño de posición']];
+const GET = { date: t => t.created_at, symbol: t => t.symbol, side: t => t.side, pnl, size: t => +t.leverage * +t.qty };
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-// Fecha y hora de Buenos Aires en formato argentino, día-mes-año (el servidor guarda la hora en UTC)
+// Día de la semana, fecha y hora de Buenos Aires en formato argentino, ej: "lun 08-12-2026 21:05" (el servidor guarda la hora en UTC)
+const TZ = 'America/Argentina/Buenos_Aires';
 const stamp = iso => {
-  const [d, t] = new Date(iso).toLocaleString('sv-SE', { timeZone: 'America/Argentina/Buenos_Aires' }).split(' ');
+  const date = new Date(iso);
+  const [d, t] = date.toLocaleString('sv-SE', { timeZone: TZ }).split(' ');
   const [y, m, dd] = d.split('-');
-  return `${dd}-${m}-${y} ${t.slice(0, 5)}`;
+  const dow = date.toLocaleDateString('es-AR', { weekday: 'short', timeZone: TZ }).replace('.', '');
+  return `${dow} ${dd}-${m}-${y} ${t.slice(0, 5)}`;
 };
 
 function Trade({ t, imgs, open, onToggle, onEdit, onDelete, onClose, onZoom }) {
@@ -73,6 +77,10 @@ function Trade({ t, imgs, open, onToggle, onEdit, onDelete, onClose, onZoom }) {
           <div><h3>Cantidad</h3><p>{t.qty}</p></div>
           <div><h3>Tamaño de posición</h3><p>{size(t.leverage, t.qty)}</p></div>
         </div>
+        {(t.tags || []).length > 0 && <>
+          <h3>Etiquetas</h3>
+          <div className="pills">{t.tags.map(g => <span key={g} className="pill">{g}</span>)}</div>
+        </>}
         {tpsOf(t).length > 0 && <>
           <h3>TPs parciales</h3>
           <ul className="tplist">
@@ -200,6 +208,13 @@ export default function App() {
               <button type="button" key={s} className={form.side === s ? `on ${s}` : ''} onClick={() => set('side', s)}>{s === 'long' ? 'Long' : 'Short'}</button>
             ))}
           </div>
+          <div className="tags">
+            <span>Etiquetas</span>
+            {TAGS.map(g => (
+              <button type="button" key={g} aria-pressed={form.tags.includes(g)} className={form.tags.includes(g) ? 'on' : ''}
+                onClick={() => set('tags', TAGS.filter(x => (x === g ? !form.tags.includes(g) : form.tags.includes(x))))}>{g}</button>
+            ))}
+          </div>
           <div className="tps">
             <span>Take profits parciales</span>
             {form.tps.map((v, i) => (
@@ -245,7 +260,6 @@ export default function App() {
           <button onClick={() => setAssetFilter('')}>Quitar filtro</button>
         </>}
         {filters && <>
-          <span>Filtrar u ordenar por</span>
           {SORTS.map(([k, l]) => k === 'symbol' ? (
             <button key={k} className={assetFilter ? 'on' : ''} onClick={openAsset}>{l}{assetFilter && `: ${assetFilter}`}</button>
           ) : (

@@ -17,6 +17,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS trades(
 const existing = db.prepare('PRAGMA table_info(trades)').all().map(c => c.name);
 if (!existing.includes('created_at')) db.exec('ALTER TABLE trades ADD COLUMN created_at TEXT');
 if (!existing.includes('tps')) db.exec("ALTER TABLE trades ADD COLUMN tps TEXT DEFAULT '[]'"); // take profits parciales
+if (!existing.includes('tags')) db.exec("ALTER TABLE trades ADD COLUMN tags TEXT DEFAULT '[]'"); // etiquetas
 db.exec(`UPDATE trades SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', date || ' 00:00:00', '+' || id || ' minutes')
          WHERE created_at IS NULL`);
 
@@ -28,11 +29,11 @@ if (!existing.includes('closed')) {
 // El campo P&L ya no existe: su valor pasa a ser un take profit más
 db.exec(`UPDATE trades SET tps = json_insert(COALESCE(tps, '[]'), '$[#]', result), result = NULL WHERE result IS NOT NULL`);
 
-const COLS = ['symbol', 'side', 'leverage', 'qty', 'imgs', 'apertura', 'cierre', 'tps', 'closed'];
-const values = b => COLS.map(c => c === 'imgs' ? JSON.stringify(b.imgs || {}) : c === 'tps' ? JSON.stringify(b.tps || []) : c === 'closed' ? (b.closed ? 1 : 0) : (b[c] === '' || b[c] === undefined ? null : b[c]));
+const COLS = ['symbol', 'side', 'leverage', 'qty', 'imgs', 'apertura', 'cierre', 'tps', 'tags', 'closed'];
+const values = b => COLS.map(c => c === 'imgs' ? JSON.stringify(b.imgs || {}) : c === 'tps' ? JSON.stringify(b.tps || []) : c === 'tags' ? JSON.stringify(b.tags || []) : c === 'closed' ? (b.closed ? 1 : 0) : (b[c] === '' || b[c] === undefined ? null : b[c]));
 // La lista no incluye las capturas (pesan mucho): se piden aparte con /api/trades/:id/images
-const LIST_COLS = 'id, date, created_at, symbol, side, leverage, qty, tps, apertura, cierre, closed';
-const out = r => ({ ...r, tps: JSON.parse(r.tps || '[]'), closed: !!r.closed, apertura: r.apertura ?? '', cierre: r.cierre ?? '' });
+const LIST_COLS = 'id, date, created_at, symbol, side, leverage, qty, tps, tags, apertura, cierre, closed';
+const out = r => ({ ...r, tps: JSON.parse(r.tps || '[]'), tags: JSON.parse(r.tags || '[]'), closed: !!r.closed, apertura: r.apertura ?? '', cierre: r.cierre ?? '' });
 const one = id => out(db.prepare(`SELECT ${LIST_COLS} FROM trades WHERE id=?`).get(id));
 
 const app = express();

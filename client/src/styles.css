@@ -23,7 +23,7 @@ label{display:grid;gap:3px;font-size:13px;color:var(--mute)}
 .row{display:flex;gap:8px}.act{margin-top:14px;justify-content:flex-end}
 .list{background:var(--panel);border:1px solid var(--line);border-radius:8px}
 details+details{border-top:1px solid var(--line)}
-summary{display:grid;grid-template-columns:150px repeat(4,minmax(0,1fr));gap:10px;padding:12px 16px;cursor:pointer;list-style:none;align-items:baseline}
+summary{display:grid;grid-template-columns:190px repeat(4,minmax(0,1fr));gap:10px;padding:12px 16px;cursor:pointer;list-style:none;align-items:baseline}
 summary::-webkit-details-marker{display:none}summary .d{color:var(--mute);font-size:13px}.res{text-align:right;font-weight:600}
 .body{padding:0 16px 16px}.body figure{margin:0}.body figcaption{font-size:12px;color:var(--mute)}.body img{width:100%;border-radius:4px;cursor:zoom-in;display:block}
 .body p{margin:0;white-space:pre-wrap}.pos{color:var(--pos)}.neg{color:var(--neg)}
@@ -55,3 +55,6 @@ h1{display:flex;align-items:center;gap:10px}.logo{width:28px;height:28px}
 /* Trades abiertos: barra de color a la izquierda y fondo teñido */
 .list{overflow:hidden}
 details.live{background:rgba(36,87,214,.08);background:color-mix(in srgb,var(--accent) 10%,transparent);box-shadow:inset 3px 0 0 var(--accent)}
+.tags{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
+.tags button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.pills{display:flex;flex-wrap:wrap;gap:6px}.pill{font-size:12px;padding:2px 10px;border:1px solid var(--line);border-radius:999px;background:var(--bg)}
