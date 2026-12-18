@@ -39,9 +39,11 @@ const pnl = t => {
   return tps.length || t.closed ? tps.reduce((s, v) => s + v, 0) : null;
 };
 
-const SORTS = [['date', 'Fecha'], ['symbol', 'Activo'], ['pnl', 'P&L'], ['side', 'Long/Short'], ['size', 'Tamaño de posición']];
+const SORTS = [['date', 'Fecha'], ['symbol', 'Activo'], ['tags', 'Etiquetas'], ['pnl', 'P&L'], ['side', 'Long/Short'], ['size', 'Tamaño de posición']];
 const GET = { date: t => t.created_at, symbol: t => t.symbol, side: t => t.side, pnl, size: t => +t.leverage * +t.qty };
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// Filtro por etiquetas: 'any' = el trade tiene alguna de las elegidas, 'all' = tiene todas
+const hasTags = (t, f) => !f.tags.length || (f.mode === 'all' ? f.tags.every(g => (t.tags || []).includes(g)) : f.tags.some(g => (t.tags || []).includes(g)));
 // Día de la semana, fecha y hora de Buenos Aires en formato argentino, ej: "lun 08-12-2026 21:05" (el servidor guarda la hora en UTC)
 const TZ = 'America/Argentina/Buenos_Aires';
 const stamp = iso => {
@@ -114,6 +116,10 @@ export default function App() {
   const [assetDialog, setAssetDialog] = useState(false);
   const [assetDraft, setAssetDraft] = useState('');
   const openAsset = () => { setAssetDraft(assetFilter); setAssetDialog(true); };
+  const [tagFilter, setTagFilter] = useState({ tags: [], mode: 'any' }); // filtro por etiquetas aplicado
+  const [tagDialog, setTagDialog] = useState(false);
+  const [tagDraft, setTagDraft] = useState({ tags: [], mode: 'any' });
+  const openTags = () => { setTagDraft(tagFilter); setTagDialog(true); };
 
   const load = () => api('/trades').then(setList).catch(() => setError('No se pudo conectar con la API.'));
   useEffect(() => { load(); }, []);
@@ -139,12 +145,12 @@ export default function App() {
   // Los trades sin P&L (abiertos y sin TPs) quedan siempre al final al ordenar por P&L
   const sorted = useMemo(() => {
     const g = GET[sort.key], m = sort.dir === 'asc' ? 1 : -1;
-    return list.filter(t => !assetFilter || t.symbol.includes(assetFilter)).sort((a, b) => {
+    return list.filter(t => (!assetFilter || t.symbol.includes(assetFilter)) && hasTags(t, tagFilter)).sort((a, b) => {
       const x = g(a), y = g(b);
       if ((x == null || y == null) && x !== y) return x == null ? 1 : -1;
       return m * cmp(x, y) || (sort.key === 'date' ? m * (a.id - b.id) : cmp(b.created_at, a.created_at) || b.id - a.id);
     });
-  }, [list, sort, assetFilter]);
+  }, [list, sort, assetFilter, tagFilter]);
   const pick = k => setSort(s => s.key === k
     ? { key: k, dir: s.dir === 'asc' ? 'desc' : 'asc' }
     : { key: k, dir: ['symbol', 'side'].includes(k) ? 'asc' : 'desc' });
@@ -257,11 +263,17 @@ export default function App() {
         <button aria-expanded={filters} onClick={() => setFilters(f => !f)}>Filtros</button>
         {!filters && assetFilter && <>
           <span>Activo: <b>{assetFilter}</b></span>
-          <button onClick={() => setAssetFilter('')}>Quitar filtro</button>
+          <button onClick={() => setAssetFilter('')}>Quitar activo</button>
+        </>}
+        {!filters && tagFilter.tags.length > 0 && <>
+          <span>Etiquetas: <b>{tagFilter.tags.join(', ')}</b> ({tagFilter.mode === 'all' ? 'todas' : 'alguna'})</span>
+          <button onClick={() => setTagFilter({ tags: [], mode: 'any' })}>Quitar etiquetas</button>
         </>}
         {filters && <>
           {SORTS.map(([k, l]) => k === 'symbol' ? (
             <button key={k} className={assetFilter ? 'on' : ''} onClick={openAsset}>{l}{assetFilter && `: ${assetFilter}`}</button>
+          ) : k === 'tags' ? (
+            <button key={k} className={tagFilter.tags.length ? 'on' : ''} onClick={openTags}>{l}{tagFilter.tags.length > 0 && `: ${tagFilter.tags.join(', ')}`}</button>
           ) : (
             <button key={k} className={sort.key === k ? 'on' : ''} onClick={() => pick(k)}>
               {l}{sort.key === k && (sort.dir === 'asc' ? ' ↑' : ' ↓')}
@@ -276,7 +288,7 @@ export default function App() {
             onEdit={edit} onDelete={remove} onClose={closeTrade} onZoom={setZoom} />
         ))}
         {!list.length && <p className="empty">Todavía no hay trades. Cargá el primero con Nuevo trade.</p>}
-        {list.length > 0 && !sorted.length && <p className="empty">Ningún trade coincide con el activo filtrado.</p>}
+        {list.length > 0 && !sorted.length && <p className="empty">Ningún trade coincide con los filtros aplicados.</p>}
       </div>
       </>}
 
@@ -302,6 +314,35 @@ export default function App() {
             <div className="row end">
               {assetFilter && <button type="button" onClick={() => { setAssetFilter(''); setAssetDialog(false); }}>Quitar filtro</button>}
               <button type="button" onClick={() => setAssetDialog(false)}>Cancelar</button>
+              <button className="primary">Aplicar filtro</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {tagDialog && (
+        <div className="modal" onClick={() => setTagDialog(false)}>
+          <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="tag-title"
+            onClick={e => e.stopPropagation()} onKeyDown={e => e.key === 'Escape' && setTagDialog(false)}
+            onSubmit={e => { e.preventDefault(); setTagFilter(tagDraft); setTagDialog(false); }}>
+            <h2 id="tag-title">Filtrar por etiquetas</h2>
+            <div className="tags">
+              {TAGS.map(g => (
+                <button type="button" key={g} autoFocus={g === TAGS[0]} aria-pressed={tagDraft.tags.includes(g)}
+                  className={tagDraft.tags.includes(g) ? 'on' : ''}
+                  onClick={() => setTagDraft(d => ({ ...d, tags: TAGS.filter(x => (x === g ? !d.tags.includes(g) : d.tags.includes(x))) }))}>{g}</button>
+              ))}
+            </div>
+            <div className="tags">
+              <span>Coincidencia</span>
+              {[['any', 'Alguna'], ['all', 'Todas']].map(([m, l]) => (
+                <button type="button" key={m} aria-pressed={tagDraft.mode === m} className={tagDraft.mode === m ? 'on' : ''}
+                  onClick={() => setTagDraft(d => ({ ...d, mode: m }))}>{l}</button>
+              ))}
+            </div>
+            <p className="hint">Alguna: trades con al menos una de las etiquetas elegidas. Todas: trades que tengan todas las elegidas.</p>
+            <div className="row end">
+              {tagFilter.tags.length > 0 && <button type="button" onClick={() => { setTagFilter({ tags: [], mode: 'any' }); setTagDialog(false); }}>Quitar filtro</button>}
+              <button type="button" onClick={() => setTagDialog(false)}>Cancelar</button>
               <button className="primary">Aplicar filtro</button>
             </div>
           </form>
