@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 const SLOTS = [['d1', 'Daily'], ['h4', '4h'], ['h1', '1h'], ['m15', '15min'], ['fin', 'Resultado final']];
 const TAGS = ['Lateral', 'Canal', 'Techo-Piso', 'Piso-Techo'];
@@ -53,6 +53,10 @@ const stamp = iso => {
   const dow = date.toLocaleDateString('es-AR', { weekday: 'short', timeZone: TZ }).replace('.', '');
   return `${dow} ${dd}-${m}-${y} ${t.slice(0, 5)}`;
 };
+
+const svg = { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+const EditIcon = () => <svg {...svg}><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>;
+const TrashIcon = () => <svg {...svg}><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v6M14 11v6" /></svg>;
 
 function Trade({ t, imgs, open, onToggle, onEdit, onDelete, onClose, onZoom }) {
   const p = pnl(t);
@@ -120,9 +124,31 @@ export default function App() {
   const [tagDialog, setTagDialog] = useState(false);
   const [tagDraft, setTagDraft] = useState({ tags: [], mode: 'any' });
   const openTags = () => { setTagDraft(tagFilter); setTagDialog(true); };
+  // Bases de datos (plantillas): cada una es una pestaña con sus propios trades
+  const [journals, setJournals] = useState([]);
+  const [jid, setJid] = useState(() => { try { return Number(localStorage.getItem('journal')) || null; } catch { return null; } });
+  const [jDialog, setJDialog] = useState(null); // { mode: 'new' | 'rename', name, error }
+  const [loading, setLoading] = useState(true);
+  const jidRef = useRef(jid);
+  jidRef.current = jid;
 
-  const load = () => api('/trades').then(setList).catch(() => setError('No se pudo conectar con la API.'));
-  useEffect(() => { load(); }, []);
+  const load = () => {
+    const id = jid;
+    return api(`/trades?journal=${id}`)
+      .then(l => { if (id === jidRef.current) { setList(l); setLoading(false); } }) // ignora respuestas de una pestaña que ya no está activa
+      .catch(() => { setError('No se pudo conectar con la API.'); setLoading(false); });
+  };
+  const loadJournals = () => api('/journals')
+    .then(js => { setJournals(js); setJid(cur => (js.some(j => j.id === cur) ? cur : js[0]?.id ?? null)); })
+    .catch(() => setError('No se pudo conectar con la API.'));
+  useEffect(() => { loadJournals(); }, []);
+  // Al cambiar de pestaña se limpian los filtros y se cargan los trades de esa base
+  useEffect(() => {
+    if (jid == null) return;
+    setLoading(true); setOpenId(null); setFilters(false); setAssetFilter(''); setTagFilter({ tags: [], mode: 'any' });
+    try { localStorage.setItem('journal', String(jid)); } catch {}
+    load();
+  }, [jid]);
 
   // Capturas ampliadas: ← → para pasar de una a otra (vuelve al principio al llegar al final), Esc para cerrar
   const step = d => setZoom(z => ({ ...z, i: (z.i + d + z.shots.length) % z.shots.length }));
@@ -168,7 +194,7 @@ export default function App() {
     const tps = tpsOf(form);
     // Si se cambian los TPs de un trade cerrado, vuelve a quedar abierto
     const reopen = orig?.closed && !same(tps, tpsOf(orig));
-    const body = JSON.stringify({ ...form, symbol: form.symbol.trim().toUpperCase(), tps, closed: reopen ? false : form.closed });
+    const body = JSON.stringify({ ...form, symbol: form.symbol.trim().toUpperCase(), tps, closed: reopen ? false : form.closed, journal_id: jid });
     const res = await api(editId ? `/trades/${editId}` : '/trades', { method: editId ? 'PUT' : 'POST', body });
     if (res?.error) return setError(res.error);
     setImages(m => ({ ...m, [res.id]: form.imgs }));
@@ -189,21 +215,53 @@ export default function App() {
   const closeTrade = async id => { await api(`/trades/${id}/status`, { method: 'PATCH', body: JSON.stringify({ closed: true }) }); load(); };
   const remove = async id => { if (window.confirm('¿Borrar este trade?')) { await api(`/trades/${id}`, { method: 'DELETE' }); load(); } };
 
+  const activeJournal = journals.find(j => j.id === jid);
+  const saveJournal = async e => {
+    e.preventDefault();
+    const isNew = jDialog.mode === 'new';
+    const res = await api(isNew ? '/journals' : `/journals/${jid}`, { method: isNew ? 'POST' : 'PATCH', body: JSON.stringify({ name: jDialog.name }) });
+    if (res?.error) return setJDialog(d => ({ ...d, error: res.error }));
+    setJDialog(null);
+    await loadJournals();
+    if (isNew) setJid(res.id);
+  };
+  const removeJournal = async () => {
+    if (!window.confirm(`¿Borrar la base de datos «${activeJournal.name}» con sus ${list.length} trades? Esta acción no se puede deshacer.`)) return;
+    const res = await api(`/journals/${jid}`, { method: 'DELETE' });
+    if (res?.error) return setError(res.error);
+    loadJournals();
+  };
+
   return (
     <main>
       <header>
         <h1><img className="logo" src="/favicon.svg" alt="" />Mi bitácora</h1>
-        <button className="primary" onClick={() => (show ? close() : setShow(true))}>{show ? 'Cancelar' : 'Nuevo trade'}</button>
       </header>
       {error && <p className="neg">{error}</p>}
+      {!show && (
+        <div className="tabs" role="tablist">
+          {journals.map(j => (
+            <button key={j.id} role="tab" aria-selected={j.id === jid} className={j.id === jid ? 'tab on' : 'tab'} onClick={() => setJid(j.id)}>{j.name}</button>
+          ))}
+          <button className="tab add" aria-label="Nueva base de datos" title="Nueva base de datos" onClick={() => setJDialog({ mode: 'new', name: `Base ${journals.length + 1}` })}>+</button>
+          <span className="grow" />
+          <button className="primary icon" disabled={!activeJournal} aria-label="Renombrar base de datos" title="Renombrar base de datos"
+            onClick={() => setJDialog({ mode: 'rename', name: activeJournal.name })}><EditIcon /></button>
+          <button className="danger icon" disabled={journals.length <= 1} aria-label="Borrar base de datos"
+            title={journals.length <= 1 ? 'Tiene que quedar al menos una base de datos' : 'Borrar base de datos'} onClick={removeJournal}><TrashIcon /></button>
+        </div>
+      )}
       <div className="summary">
         <div><span>P&amp;L total</span><b className={tone(total)}>{withPnl.length ? sgn(total) : '—'}</b></div>
         <div><span>Acierto</span><b>{closed.length ? fmt((wins / closed.length) * 100, 0) + '%' : '—'}</b></div>
         <div><span>Trades</span><b>{list.length}</b></div>
+        <button className={'primary new' + (show ? '' : ' plus')} aria-label={show ? 'Cancelar' : 'Nuevo trade'} title={show ? 'Cancelar' : 'Nuevo trade'}
+          onClick={() => (show ? close() : setShow(true))}>{show ? 'Cancelar' : '+'}</button>
       </div>
 
       {show && (
         <form className="form" onSubmit={save}>
+          <p className="state">Base de datos: <b>{activeJournal?.name}</b></p>
           <div className="grid3">
             <label>Activo<input required placeholder="BTCUSDT" value={form.symbol} onChange={e => set('symbol', e.target.value)} /></label>
             <label>Apalancamiento<input required type="number" step="any" placeholder="5" value={form.leverage} onChange={e => set('leverage', e.target.value)} /></label>
@@ -287,7 +345,7 @@ export default function App() {
           <Trade key={t.id} t={t} imgs={images[t.id]} open={openId === t.id} onToggle={toggle}
             onEdit={edit} onDelete={remove} onClose={closeTrade} onZoom={setZoom} />
         ))}
-        {!list.length && <p className="empty">Todavía no hay trades. Cargá el primero con Nuevo trade.</p>}
+        {!list.length && !loading && <p className="empty">Todavía no hay trades. Cargá el primero con el botón +.</p>}
         {list.length > 0 && !sorted.length && <p className="empty">Ningún trade coincide con los filtros aplicados.</p>}
       </div>
       </>}
@@ -315,6 +373,23 @@ export default function App() {
               {assetFilter && <button type="button" onClick={() => { setAssetFilter(''); setAssetDialog(false); }}>Quitar filtro</button>}
               <button type="button" onClick={() => setAssetDialog(false)}>Cancelar</button>
               <button className="primary">Aplicar filtro</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {jDialog && (
+        <div className="modal" onClick={() => setJDialog(null)}>
+          <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="j-title"
+            onClick={e => e.stopPropagation()} onKeyDown={e => e.key === 'Escape' && setJDialog(null)} onSubmit={saveJournal}>
+            <h2 id="j-title">{jDialog.mode === 'new' ? 'Nueva base de datos' : 'Renombrar base de datos'}</h2>
+            <label>Nombre
+              <input autoFocus maxLength="40" value={jDialog.name} onFocus={e => e.target.select()}
+                onChange={e => setJDialog(d => ({ ...d, name: e.target.value, error: '' }))} />
+            </label>
+            {jDialog.error && <p className="neg state">{jDialog.error}</p>}
+            <div className="row end">
+              <button type="button" onClick={() => setJDialog(null)}>Cancelar</button>
+              <button className="primary">{jDialog.mode === 'new' ? 'Crear' : 'Guardar'}</button>
             </div>
           </form>
         </div>

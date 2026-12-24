@@ -29,6 +29,16 @@ if (!existing.includes('closed')) {
 // El campo P&L ya no existe: su valor pasa a ser un take profit más
 db.exec(`UPDATE trades SET tps = json_insert(COALESCE(tps, '[]'), '$[#]', result), result = NULL WHERE result IS NOT NULL`);
 
+// Bases de datos (plantillas): cada una es una pestaña con sus propios trades.
+// Los trades que ya existían pasan a la primera, llamada "Principal".
+db.exec('CREATE TABLE IF NOT EXISTS journals(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, created_at TEXT NOT NULL)');
+if (!existing.includes('journal_id')) db.exec('ALTER TABLE trades ADD COLUMN journal_id INTEGER');
+if (!db.prepare('SELECT 1 FROM journals LIMIT 1').get()) {
+  db.prepare('INSERT INTO journals(name, created_at) VALUES(?, ?)').run('Principal', new Date().toISOString());
+}
+db.exec('UPDATE trades SET journal_id = (SELECT MIN(id) FROM journals) WHERE journal_id IS NULL');
+const firstJournal = () => db.prepare('SELECT MIN(id) AS id FROM journals').get().id;
+
 const COLS = ['symbol', 'side', 'leverage', 'qty', 'imgs', 'apertura', 'cierre', 'tps', 'tags', 'closed'];
 const values = b => COLS.map(c => c === 'imgs' ? JSON.stringify(b.imgs || {}) : c === 'tps' ? JSON.stringify(b.tps || []) : c === 'tags' ? JSON.stringify(b.tags || []) : c === 'closed' ? (b.closed ? 1 : 0) : (b[c] === '' || b[c] === undefined ? null : b[c]));
 // La lista no incluye las capturas (pesan mucho): se piden aparte con /api/trades/:id/images
@@ -39,14 +49,18 @@ const one = id => out(db.prepare(`SELECT ${LIST_COLS} FROM trades WHERE id=?`).g
 const app = express();
 app.use(cors(), express.json({ limit: '50mb' })); // las capturas viajan como imágenes en base64
 
-app.get('/api/trades', (_, res) =>
-  res.json(db.prepare(`SELECT ${LIST_COLS} FROM trades ORDER BY created_at DESC, id DESC`).all().map(out)));
+app.get('/api/trades', (req, res) => {
+  const j = Number(req.query.journal) || firstJournal();
+  res.json(db.prepare(`SELECT ${LIST_COLS} FROM trades WHERE journal_id=? ORDER BY created_at DESC, id DESC`).all(j).map(out));
+});
 
 app.post('/api/trades', (req, res) => {
   try {
     const now = new Date().toISOString();
-    const sql = `INSERT INTO trades(date, created_at, ${COLS}) VALUES(?, ?, ${COLS.map(() => '?')})`;
-    const info = db.prepare(sql).run(now.slice(0, 10), now, ...values(req.body));
+    const jid = Number(req.body.journal_id) || firstJournal();
+    if (!db.prepare('SELECT 1 FROM journals WHERE id=?').get(jid)) return res.status(400).json({ error: 'La base de datos no existe.' });
+    const sql = `INSERT INTO trades(date, created_at, journal_id, ${COLS}) VALUES(?, ?, ?, ${COLS.map(() => '?')})`;
+    const info = db.prepare(sql).run(now.slice(0, 10), now, jid, ...values(req.body));
     res.status(201).json(one(info.lastInsertRowid));
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -70,6 +84,42 @@ app.patch('/api/trades/:id/status', (req, res) => {
 
 app.delete('/api/trades/:id', (req, res) => {
   db.prepare('DELETE FROM trades WHERE id=?').run(req.params.id);
+  res.status(204).end();
+});
+
+const journalOut = id => db.prepare('SELECT j.id, j.name, (SELECT COUNT(*) FROM trades t WHERE t.journal_id = j.id) AS count FROM journals j WHERE j.id=?').get(id);
+const cleanName = (v, id = 0) => {
+  const name = String(v ?? '').trim().slice(0, 40);
+  if (!name) return { error: 'Escribí un nombre.' };
+  if (db.prepare('SELECT 1 FROM journals WHERE lower(name)=lower(?) AND id != ?').get(name, id)) return { error: 'Ya existe una base de datos con ese nombre.' };
+  return { name };
+};
+
+app.get('/api/journals', (_, res) =>
+  res.json(db.prepare('SELECT j.id, j.name, (SELECT COUNT(*) FROM trades t WHERE t.journal_id = j.id) AS count FROM journals j ORDER BY j.id').all()));
+
+app.post('/api/journals', (req, res) => {
+  const { name, error } = cleanName(req.body.name);
+  if (error) return res.status(400).json({ error });
+  const info = db.prepare('INSERT INTO journals(name, created_at) VALUES(?, ?)').run(name, new Date().toISOString());
+  res.status(201).json(journalOut(info.lastInsertRowid));
+});
+
+app.patch('/api/journals/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const { name, error } = cleanName(req.body.name, id);
+  if (error) return res.status(400).json({ error });
+  db.prepare('UPDATE journals SET name=? WHERE id=?').run(name, id);
+  res.json(journalOut(id));
+});
+
+// Borrar una base de datos borra también todos sus trades
+app.delete('/api/journals/:id', (req, res) => {
+  if (db.prepare('SELECT COUNT(*) AS n FROM journals').get().n <= 1) return res.status(400).json({ error: 'Tiene que quedar al menos una base de datos.' });
+  db.transaction(id => {
+    db.prepare('DELETE FROM trades WHERE journal_id=?').run(id);
+    db.prepare('DELETE FROM journals WHERE id=?').run(id);
+  })(Number(req.params.id));
   res.status(204).end();
 });
 
