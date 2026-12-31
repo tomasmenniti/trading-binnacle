@@ -18,6 +18,9 @@ const existing = db.prepare('PRAGMA table_info(trades)').all().map(c => c.name);
 if (!existing.includes('created_at')) db.exec('ALTER TABLE trades ADD COLUMN created_at TEXT');
 if (!existing.includes('tps')) db.exec("ALTER TABLE trades ADD COLUMN tps TEXT DEFAULT '[]'"); // take profits parciales
 if (!existing.includes('tags')) db.exec("ALTER TABLE trades ADD COLUMN tags TEXT DEFAULT '[]'"); // etiquetas
+if (!existing.includes('pinned')) db.exec('ALTER TABLE trades ADD COLUMN pinned INTEGER DEFAULT 0'); // trade destacado con pin
+// La etiqueta "Canal" se eliminó: también se quita de los trades que la tenían
+db.exec(`UPDATE trades SET tags = (SELECT json_group_array(value) FROM json_each(trades.tags) WHERE value != 'Canal') WHERE tags LIKE '%"Canal"%'`);
 db.exec(`UPDATE trades SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', date || ' 00:00:00', '+' || id || ' minutes')
          WHERE created_at IS NULL`);
 
@@ -42,8 +45,8 @@ const firstJournal = () => db.prepare('SELECT MIN(id) AS id FROM journals').get(
 const COLS = ['symbol', 'side', 'leverage', 'qty', 'imgs', 'apertura', 'cierre', 'tps', 'tags', 'closed'];
 const values = b => COLS.map(c => c === 'imgs' ? JSON.stringify(b.imgs || {}) : c === 'tps' ? JSON.stringify(b.tps || []) : c === 'tags' ? JSON.stringify(b.tags || []) : c === 'closed' ? (b.closed ? 1 : 0) : (b[c] === '' || b[c] === undefined ? null : b[c]));
 // La lista no incluye las capturas (pesan mucho): se piden aparte con /api/trades/:id/images
-const LIST_COLS = 'id, date, created_at, symbol, side, leverage, qty, tps, tags, apertura, cierre, closed';
-const out = r => ({ ...r, tps: JSON.parse(r.tps || '[]'), tags: JSON.parse(r.tags || '[]'), closed: !!r.closed, apertura: r.apertura ?? '', cierre: r.cierre ?? '' });
+const LIST_COLS = 'id, date, created_at, symbol, side, leverage, qty, tps, tags, apertura, cierre, closed, pinned';
+const out = r => ({ ...r, tps: JSON.parse(r.tps || '[]'), tags: JSON.parse(r.tags || '[]'), closed: !!r.closed, pinned: !!r.pinned, apertura: r.apertura ?? '', cierre: r.cierre ?? '' });
 const one = id => out(db.prepare(`SELECT ${LIST_COLS} FROM trades WHERE id=?`).get(id));
 
 const app = express();
@@ -75,6 +78,11 @@ app.put('/api/trades/:id', (req, res) => {
 app.get('/api/trades/:id/images', (req, res) => {
   const r = db.prepare('SELECT imgs FROM trades WHERE id=?').get(req.params.id);
   res.json(r ? JSON.parse(r.imgs || '{}') : {});
+});
+
+app.patch('/api/trades/:id/pin', (req, res) => {
+  db.prepare('UPDATE trades SET pinned=? WHERE id=?').run(req.body.pinned ? 1 : 0, req.params.id);
+  res.json(one(req.params.id));
 });
 
 app.patch('/api/trades/:id/status', (req, res) => {

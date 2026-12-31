@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 const SLOTS = [['d1', 'Daily'], ['h4', '4h'], ['h1', '1h'], ['m15', '15min'], ['fin', 'Resultado final']];
-const TAGS = ['Lateral', 'Canal', 'Techo-Piso', 'Piso-Techo', 'Triángulo asc.', 'Triángulo desc.', 'Triángulo sim.'];
+const TAGS = ['Lateral', 'Techo-Piso', 'Piso-Techo', 'Triángulo asc.', 'Triángulo desc.', 'Triángulo sim.', 'Quiebre', 'Fakeout',
+  'Con retest', 'Sin retest', 'Canal alcista', 'Canal bajista', 'Vol. asc', 'Vol. desc', 'Cuña asc.', 'Cuña desc.', 'Bull flag', 'Bear flag', 'HCH'];
 const empty = () => ({ symbol: '', side: 'long', leverage: '', qty: '', tps: [], tags: [], closed: false, imgs: {}, apertura: '', cierre: '' });
 const api = (url, opts) =>
   fetch('/api' + url, { headers: { 'Content-Type': 'application/json' }, ...opts }).then(r => (r.status === 204 ? null : r.json()));
@@ -54,49 +55,75 @@ const stamp = iso => {
   return `${dow} ${dd}-${m}-${y} ${t.slice(0, 5)}`;
 };
 
-const svg = { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
-const EditIcon = () => <svg {...svg}><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>;
-const TrashIcon = () => <svg {...svg}><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v6M14 11v6" /></svg>;
+const ICONS = {
+  plus: ['M12 5v14', 'M5 12h14'],
+  x: ['M18 6 6 18', 'M6 6l12 12'],
+  edit: ['M12 20h9', 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z'],
+  trash: ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6', 'M10 11v6', 'M14 11v6'],
+  pin: ['M12 17v5', 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'],
+  filter: ['M22 3H2l8 9.46V19l4 2v-8.54L22 3z'],
+  db: ['M21 5c0 1.66-4.03 3-9 3S3 6.66 3 5s4.03-3 9-3 9 1.34 9 3z', 'M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5', 'M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3'],
+};
+const Icon = ({ n, size = 18, fill = false }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill={fill ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {ICONS[n].map((d, i) => <path key={i} d={d} />)}
+  </svg>
+);
 
-function Trade({ t, imgs, open, onToggle, onEdit, onDelete, onClose, onZoom }) {
-  const p = pnl(t);
+function Trade({ t, imgs, open, onToggle, onEdit, onDelete, onClose, onPin, onZoom }) {
+  const p = pnl(t), tps = tpsOf(t);
   const shots = SLOTS.filter(([k]) => imgs?.[k]).map(([k, l]) => ({ src: imgs[k], label: l }));
   return (
-    <details open={open} className={t.closed ? '' : 'live'}>
+    <details open={open} className={(t.closed ? '' : 'live') + (t.pinned ? ' pinned' : '')}>
       <summary onClick={e => { e.preventDefault(); onToggle(t.id); }}>
-        <span className="d">{stamp(t.created_at)}</span>
-        <b>{t.symbol}</b>
+        <span className="d">
+          <span>{stamp(t.created_at)}</span>
+          {t.tags?.length > 0 && <span className="mini">{t.tags.map(g => <i key={g}>{g}</i>)}</span>}
+        </span>
+        <b className="sym">{t.symbol}{t.pinned && <Icon n="pin" size={13} fill />}</b>
         <span className={'side ' + (t.side === 'long' ? 'pos' : 'neg')}>{t.side === 'long' ? 'Long' : 'Short'} {t.leverage}x</span>
         <span className={'res ' + tone(p)}>{p == null ? '—' : sgn(p)}</span>
         <span className="st">{t.closed ? 'Cerrado' : 'Abierto'}</span>
       </summary>
       <div className="body">
+        <div className="metrics">
+          <div className="metric"><span>Apalancamiento</span><b>{t.leverage}x</b></div>
+          <div className="metric"><span>Cantidad</span><b>{t.qty}</b></div>
+          <div className="metric"><span>Tamaño de posición</span><b>{size(t.leverage, t.qty)}</b></div>
+        </div>
+        {t.tags?.length > 0 && (
+          <section><h4>Etiquetas</h4><div className="pills">{t.tags.map(g => <span key={g} className="pill">{g}</span>)}</div></section>
+        )}
+        {tps.length > 0 && (
+          <section>
+            <h4>Take profits parciales</h4>
+            <ul className="tplist">
+              {tps.map((v, i) => <li key={i}><span>TP {i + 1}</span><b className={tone(v)}>{sgn(v)}</b></li>)}
+              <li className="total"><span>Total</span><b className={tone(p)}>{sgn(p)}</b></li>
+            </ul>
+          </section>
+        )}
         {open && imgs === undefined && <p className="loading">Cargando capturas…</p>}
         {shots.length > 0 && (
-          <div className="shots">
-            {shots.map((s, i) => (
-              <figure key={s.label}><img src={s.src} alt={s.label} onClick={() => onZoom({ shots, i })} /><figcaption>{s.label}</figcaption></figure>
-            ))}
-          </div>
+          <section>
+            <h4>Capturas</h4>
+            <div className="gallery">
+              {shots.map((s, i) => (
+                <figure key={s.label}>
+                  <img src={s.src} alt={s.label} onClick={() => onZoom({ shots, i })} />
+                  <figcaption>{s.label}</figcaption>
+                </figure>
+              ))}
+            </div>
+          </section>
         )}
-        <div className="facts">
-          <div><h3>Cantidad</h3><p>{t.qty}</p></div>
-          <div><h3>Tamaño de posición</h3><p>{size(t.leverage, t.qty)}</p></div>
-        </div>
-        {(t.tags || []).length > 0 && <>
-          <h3>Etiquetas</h3>
-          <div className="pills">{t.tags.map(g => <span key={g} className="pill">{g}</span>)}</div>
-        </>}
-        {tpsOf(t).length > 0 && <>
-          <h3>TPs parciales</h3>
-          <ul className="tplist">
-            {tpsOf(t).map((v, i) => <li key={i}><span>TP {i + 1}</span><b className={tone(v)}>{sgn(v)}</b></li>)}
-          </ul>
-        </>}
-        {t.apertura && <><h3>Apertura</h3><p>{t.apertura}</p></>}
-        {t.cierre && <><h3>Cierre</h3><p>{t.cierre}</p></>}
-        <div className="row act">
+        {t.apertura && <section><h4>Explicación de apertura</h4><p className="note">{t.apertura}</p></section>}
+        {t.cierre && <section><h4>Conclusión de cierre</h4><p className="note">{t.cierre}</p></section>}
+        <div className="actions">
           {!t.closed && <button onClick={() => onClose(t.id)}>Cerrar trade</button>}
+          <button className={'ibtn pin' + (t.pinned ? ' on' : '')} aria-pressed={!!t.pinned} aria-label={t.pinned ? 'Quitar pin' : 'Destacar con pin'}
+            title={t.pinned ? 'Quitar pin' : 'Destacar con pin'} onClick={() => onPin(t)}><Icon n="pin" fill={!!t.pinned} /></button>
           <button className="primary" onClick={() => onEdit(t)}>Editar</button>
           <button className="danger" onClick={() => onDelete(t.id)}>Borrar</button>
         </div>
@@ -116,14 +143,12 @@ export default function App() {
   const [sort, setSort] = useState({ key: 'date', dir: 'desc' });
   const [openId, setOpenId] = useState(null); // un solo trade abierto por vez
   const [images, setImages] = useState({}); // capturas ya descargadas, por id de trade
-  const [assetFilter, setAssetFilter] = useState('');  // filtro por activo aplicado
+  const [assetFilter, setAssetFilter] = useState('');
   const [assetDialog, setAssetDialog] = useState(false);
   const [assetDraft, setAssetDraft] = useState('');
-  const openAsset = () => { setAssetDraft(assetFilter); setAssetDialog(true); };
-  const [tagFilter, setTagFilter] = useState({ tags: [], mode: 'any' }); // filtro por etiquetas aplicado
+  const [tagFilter, setTagFilter] = useState({ tags: [], mode: 'any' });
   const [tagDialog, setTagDialog] = useState(false);
   const [tagDraft, setTagDraft] = useState({ tags: [], mode: 'any' });
-  const openTags = () => { setTagDraft(tagFilter); setTagDialog(true); };
   // Bases de datos (plantillas): cada una es una pestaña con sus propios trades
   const [journals, setJournals] = useState([]);
   const [jid, setJid] = useState(() => { try { return Number(localStorage.getItem('journal')) || null; } catch { return null; } });
@@ -131,6 +156,10 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const jidRef = useRef(jid);
   jidRef.current = jid;
+  const initialRef = useRef(''); // estado inicial del formulario, para avisar si hay cambios sin guardar
+
+  const openAsset = () => { setAssetDraft(assetFilter); setAssetDialog(true); };
+  const openTags = () => { setTagDraft(tagFilter); setTagDialog(true); };
 
   const load = () => {
     const id = jid;
@@ -142,7 +171,7 @@ export default function App() {
     .then(js => { setJournals(js); setJid(cur => (js.some(j => j.id === cur) ? cur : js[0]?.id ?? null)); })
     .catch(() => setError('No se pudo conectar con la API.'));
   useEffect(() => { loadJournals(); }, []);
-  // Al cambiar de pestaña se limpian los filtros y se cargan los trades de esa base
+  // Al cambiar de base de datos se limpian los filtros y se cargan sus trades
   useEffect(() => {
     if (jid == null) return;
     setLoading(true); setOpenId(null); setFilters(false); setAssetFilter(''); setTagFilter({ tags: [], mode: 'any' });
@@ -188,6 +217,15 @@ export default function App() {
     if (d) setForm(f => ({ ...f, imgs: { ...f.imgs, [k]: d } }));
   };
   const close = () => { setShow(false); setEditId(null); setForm(empty()); setError(''); };
+  const cancel = () => {
+    if (JSON.stringify(form) !== initialRef.current && !window.confirm('Hay cambios sin guardar. ¿Descartarlos?')) return;
+    close();
+  };
+  const openNew = () => {
+    const f = empty();
+    initialRef.current = JSON.stringify(f);
+    setForm(f); setEditId(null); setShow(true); window.scrollTo(0, 0);
+  };
   const save = async e => {
     e.preventDefault();
     const orig = list.find(t => t.id === editId);
@@ -210,9 +248,12 @@ export default function App() {
     let imgs = images[t.id];
     // Sin las capturas cargadas no se edita: al guardar se pisarían las existentes
     try { if (!imgs) imgs = await fetchImgs(t.id); } catch { return setError('No se pudieron cargar las capturas, así que no se puede editar.'); }
-    setEditId(t.id); setForm({ ...empty(), ...t, imgs }); setShow(true); window.scrollTo(0, 0);
+    const f = { ...empty(), ...t, imgs };
+    initialRef.current = JSON.stringify(f);
+    setEditId(t.id); setForm(f); setShow(true); window.scrollTo(0, 0);
   };
   const closeTrade = async id => { await api(`/trades/${id}/status`, { method: 'PATCH', body: JSON.stringify({ closed: true }) }); load(); };
+  const pinTrade = async t => { await api(`/trades/${t.id}/pin`, { method: 'PATCH', body: JSON.stringify({ pinned: !t.pinned }) }); load(); };
   const remove = async id => { if (window.confirm('¿Borrar este trade?')) { await api(`/trades/${id}`, { method: 'DELETE' }); load(); } };
 
   const activeJournal = journals.find(j => j.id === jid);
@@ -233,124 +274,176 @@ export default function App() {
   };
 
   return (
-    <main>
-      <header>
-        <h1><img className="logo" src="/favicon.svg" alt="" />Mi bitácora</h1>
-      </header>
-      {error && <p className="neg">{error}</p>}
-      {!show && (
-        <div className="tabs" role="tablist">
-          {journals.map(j => (
-            <button key={j.id} role="tab" aria-selected={j.id === jid} className={j.id === jid ? 'tab on' : 'tab'} onClick={() => setJid(j.id)}>{j.name}</button>
-          ))}
-          <button className="tab add" aria-label="Nueva base de datos" title="Nueva base de datos" onClick={() => setJDialog({ mode: 'new', name: `Base ${journals.length + 1}` })}>+</button>
-          <span className="grow" />
-          <button className="primary icon" disabled={!activeJournal} aria-label="Renombrar base de datos" title="Renombrar base de datos"
-            onClick={() => setJDialog({ mode: 'rename', name: activeJournal.name })}><EditIcon /></button>
-          <button className="danger icon" disabled={journals.length <= 1} aria-label="Borrar base de datos"
-            title={journals.length <= 1 ? 'Tiene que quedar al menos una base de datos' : 'Borrar base de datos'} onClick={removeJournal}><TrashIcon /></button>
-        </div>
-      )}
-      <div className="summary">
-        <div><span>P&amp;L total</span><b className={tone(total)}>{withPnl.length ? sgn(total) : '—'}</b></div>
-        <div><span>Acierto</span><b>{closed.length ? fmt((wins / closed.length) * 100, 0) + '%' : '—'}</b></div>
-        <div><span>Trades</span><b>{list.length}</b></div>
-        <button className={'primary new' + (show ? '' : ' plus')} aria-label={show ? 'Cancelar' : 'Nuevo trade'} title={show ? 'Cancelar' : 'Nuevo trade'}
-          onClick={() => (show ? close() : setShow(true))}>{show ? 'Cancelar' : '+'}</button>
-      </div>
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand"><img className="logo" src="/favicon.svg" alt="" /><h1>Mi bitácora</h1></div>
 
-      {show && (
-        <form className="form" onSubmit={save}>
-          <p className="state">Base de datos: <b>{activeJournal?.name}</b></p>
-          <div className="grid3">
-            <label>Activo<input required placeholder="BTCUSDT" value={form.symbol} onChange={e => set('symbol', e.target.value)} /></label>
-            <label>Apalancamiento<input required type="number" step="any" placeholder="5" value={form.leverage} onChange={e => set('leverage', e.target.value)} /></label>
-            <label>Cantidad<input required type="number" step="any" value={form.qty} onChange={e => set('qty', e.target.value)} /></label>
+        <nav aria-label="Bases de datos">
+          <div className="side-head">
+            <span>Bases de datos</span>
+            <span className="icons">
+              <button className="ibtn" disabled={show} aria-label="Nueva base de datos" title="Nueva base de datos"
+                onClick={() => setJDialog({ mode: 'new', name: `Base ${journals.length + 1}` })}><Icon n="plus" /></button>
+              <button className="ibtn primary" disabled={show || !activeJournal} aria-label="Renombrar base de datos" title="Renombrar base de datos"
+                onClick={() => setJDialog({ mode: 'rename', name: activeJournal.name })}><Icon n="edit" /></button>
+              <button className="ibtn danger" disabled={show || journals.length <= 1} aria-label="Borrar base de datos"
+                title={journals.length <= 1 ? 'Tiene que quedar al menos una base de datos' : 'Borrar base de datos'} onClick={removeJournal}><Icon n="trash" /></button>
+            </span>
           </div>
-          <div className="seg">
-            {['long', 'short'].map(s => (
-              <button type="button" key={s} className={form.side === s ? `on ${s}` : ''} onClick={() => set('side', s)}>{s === 'long' ? 'Long' : 'Short'}</button>
+          <ul className="navlist" role="tablist">
+            {journals.map(j => (
+              <li key={j.id}>
+                <button role="tab" aria-selected={j.id === jid} disabled={show} className={'nav' + (j.id === jid ? ' on' : '')} onClick={() => setJid(j.id)}>
+                  <Icon n="db" /><span>{j.name}</span>
+                </button>
+              </li>
             ))}
-          </div>
-          <div className="tags">
-            <span>Etiquetas</span>
-            {TAGS.map(g => (
-              <button type="button" key={g} aria-pressed={form.tags.includes(g)} className={form.tags.includes(g) ? 'on' : ''}
-                onClick={() => set('tags', TAGS.filter(x => (x === g ? !form.tags.includes(g) : form.tags.includes(x))))}>{g}</button>
-            ))}
-          </div>
-          <div className="tps">
-            <span>Take profits parciales</span>
-            {form.tps.map((v, i) => (
-              <div className="tp" key={i}>
-                <input type="number" step="any" placeholder={`TP ${i + 1} (USD)`} value={v}
-                  onChange={e => set('tps', form.tps.map((x, j) => (j === i ? e.target.value : x)))} />
-                <button type="button" onClick={() => set('tps', form.tps.filter((_, j) => j !== i))}>Quitar</button>
-              </div>
-            ))}
-            <div className="row">
-              <button type="button" onClick={() => set('tps', [...form.tps, ''])}>Agregar TP parcial</button>
-              {pnl(form) != null && <span className="total">P&amp;L total: <b className={tone(pnl(form))}>{sgn(pnl(form))}</b></span>}
+          </ul>
+        </nav>
+
+        <button className="primary btn-new" aria-label={show ? 'Cancelar' : 'Nuevo trade'} title={show ? 'Cancelar' : 'Nuevo trade'}
+          onClick={() => (show ? cancel() : openNew())}>{show ? 'Cancelar' : <Icon n="plus" size={24} />}</button>
+
+        <div>
+          <button className="nav" aria-expanded={filters} disabled={show} onClick={() => setFilters(f => !f)}><Icon n="filter" /><span>Filtros</span></button>
+          {filters && !show && (
+            <ul className="navlist sub">
+              {SORTS.map(([k, l]) => {
+                const isAsset = k === 'symbol', isTags = k === 'tags';
+                const active = isAsset ? !!assetFilter : isTags ? tagFilter.tags.length > 0 : sort.key === k;
+                return (
+                  <li key={k}>
+                    <button className={'nav' + (active ? ' on' : '')} onClick={isAsset ? openAsset : isTags ? openTags : () => pick(k)}>
+                      <span>{l}{!isAsset && !isTags && sort.key === k && (sort.dir === 'asc' ? ' ↑' : ' ↓')}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {(assetFilter || tagFilter.tags.length > 0) && (
+            <div className="chips">
+              {assetFilter && <button className="chip" title="Quitar filtro de activo" onClick={() => setAssetFilter('')}>Activo: {assetFilter} <Icon n="x" size={12} /></button>}
+              {tagFilter.tags.length > 0 && (
+                <button className="chip" title="Quitar filtro de etiquetas" onClick={() => setTagFilter({ tags: [], mode: 'any' })}>
+                  Etiquetas: {tagFilter.tags.join(', ')} ({tagFilter.mode === 'all' ? 'todas' : 'alguna'}) <Icon n="x" size={12} />
+                </button>
+              )}
             </div>
-          </div>
-          <div className="shots">
-            {SLOTS.map(([k, l]) => (
-              <div key={k} className="shot">
-                <span>{l}</span>
-                <div className="slot" tabIndex="0"
-                  onPaste={e => { e.preventDefault(); setImg(k, [...e.clipboardData.items].find(i => i.type.startsWith('image/'))?.getAsFile()); }}>
-                  {form.imgs[k] ? <img src={form.imgs[k]} alt={l} /> : <span>Hacé clic y pegá con Ctrl+V</span>}
-                </div>
+          )}
+        </div>
+      </aside>
+
+      <main>
+        {error && !show && <p className="alert" role="alert">{error}</p>}
+        <div className="summary">
+          <div><span>P&amp;L total</span><b className={tone(total)}>{withPnl.length ? sgn(total) : '—'}</b></div>
+          <div><span>Acierto</span><b>{closed.length ? fmt((wins / closed.length) * 100, 0) + '%' : '—'}</b></div>
+          <div><span>Trades</span><b>{list.length}</b></div>
+        </div>
+
+        {show && (
+          <form className="form" onSubmit={save}>
+            <header className="form-head">
+              <h2>{editId ? `Editar ${form.symbol || 'trade'}` : 'Nuevo trade'}</h2>
+              <p className="meta">
+                <span>Base de datos: <b>{activeJournal?.name}</b></span>
+                {editId && <span>Estado: <b>{form.closed ? 'cerrado' : 'abierto'}</b></span>}
+              </p>
+            </header>
+
+            <fieldset>
+              <legend>Operación</legend>
+              <div className="seg" role="group" aria-label="Dirección">
+                {['long', 'short'].map(s => (
+                  <button type="button" key={s} aria-pressed={form.side === s} className={form.side === s ? `on ${s}` : ''} onClick={() => set('side', s)}>
+                    {s === 'long' ? 'Long' : 'Short'}
+                  </button>
+                ))}
               </div>
+              <div className="grid3">
+                <label>Activo *<input required autoFocus={!editId} placeholder="BTCUSDT" value={form.symbol} onChange={e => set('symbol', e.target.value)} /></label>
+                <label>Apalancamiento *<input required type="number" step="any" min="0" placeholder="5" value={form.leverage} onChange={e => set('leverage', e.target.value)} /></label>
+                <label>Cantidad *<input required type="number" step="any" min="0" value={form.qty} onChange={e => set('qty', e.target.value)} /></label>
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>Etiquetas</legend>
+              <div className="tags">
+                {TAGS.map(g => (
+                  <button type="button" key={g} aria-pressed={form.tags.includes(g)} className={form.tags.includes(g) ? 'on' : ''}
+                    onClick={() => set('tags', TAGS.filter(x => (x === g ? !form.tags.includes(g) : form.tags.includes(x))))}>{g}</button>
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>Take profits parciales</legend>
+              {form.tps.map((v, i) => (
+                <div className="tp" key={i}>
+                  <span>TP {i + 1}</span>
+                  <input type="number" step="any" placeholder="Monto en USD" aria-label={`TP ${i + 1} en USD`} value={v}
+                    onChange={e => set('tps', form.tps.map((x, j) => (j === i ? e.target.value : x)))} />
+                  <button type="button" className="ibtn" aria-label={`Quitar TP ${i + 1}`} title="Quitar"
+                    onClick={() => set('tps', form.tps.filter((_, j) => j !== i))}><Icon n="trash" size={16} /></button>
+                </div>
+              ))}
+              <div className="tp-foot">
+                <button type="button" className="add" onClick={() => set('tps', [...form.tps, ''])}><Icon n="plus" size={16} /> Agregar TP parcial</button>
+                {pnl(form) != null && <span className="total">P&amp;L total <b className={tone(pnl(form))}>{sgn(pnl(form))}</b></span>}
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>Capturas</legend>
+              <p className="hint">Hacé clic en una casilla y pegá la captura con Ctrl+V.</p>
+              <div className="slots">
+                {SLOTS.map(([k, l]) => (
+                  <div key={k} className="shot">
+                    <span>{l}</span>
+                    <div className="slot" tabIndex="0"
+                      onPaste={e => { e.preventDefault(); setImg(k, [...e.clipboardData.items].find(i => i.type.startsWith('image/'))?.getAsFile()); }}>
+                      {form.imgs[k] ? <>
+                        <img src={form.imgs[k]} alt={l} />
+                        <button type="button" className="rm" aria-label={`Quitar captura ${l}`} title="Quitar captura"
+                          onClick={e => { e.stopPropagation(); set('imgs', Object.fromEntries(Object.entries(form.imgs).filter(([x]) => x !== k))); }}><Icon n="x" size={14} /></button>
+                      </> : <span>Pegá la captura</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>Notas</legend>
+              <label>Explicación de apertura<textarea rows="3" value={form.apertura} onChange={e => set('apertura', e.target.value)} /></label>
+              <label>Conclusión de cierre<textarea rows="3" value={form.cierre} onChange={e => set('cierre', e.target.value)} /></label>
+            </fieldset>
+
+            {error && <p className="alert" role="alert">{error}</p>}
+            <div className="form-actions">
+              {editId && form.closed && <button type="button" onClick={() => set('closed', false)}>Reabrir trade</button>}
+              <button type="button" onClick={cancel}>{editId ? 'Cancelar edición' : 'Cancelar'}</button>
+              <button className="primary">Guardar trade</button>
+            </div>
+          </form>
+        )}
+
+        {!editId && (
+          <div className="list">
+            {sorted.map(t => (
+              <Trade key={t.id} t={t} imgs={images[t.id]} open={openId === t.id} onToggle={toggle}
+                onEdit={edit} onDelete={remove} onClose={closeTrade} onPin={pinTrade} onZoom={setZoom} />
             ))}
+            {!list.length && !loading && <p className="empty">Todavía no hay trades. Tocá + para cargar el primero.</p>}
+            {list.length > 0 && !sorted.length && <p className="empty">Ningún trade coincide con los filtros aplicados.</p>}
           </div>
-          <label>Explicación de apertura<textarea rows="3" value={form.apertura} onChange={e => set('apertura', e.target.value)} /></label>
-          <label>Conclusión de cierre<textarea rows="3" value={form.cierre} onChange={e => set('cierre', e.target.value)} /></label>
-          {editId && <p className="state">Estado: {form.closed ? 'cerrado' : 'abierto'}</p>}
-          <div className="row end">
-            {editId && form.closed && <button type="button" onClick={() => set('closed', false)}>Reabrir trade</button>}
-            {editId && <button type="button" onClick={close}>Cancelar edición</button>}
-            <button className="primary">Guardar trade</button>
-          </div>
-        </form>
-      )}
+        )}
 
-      {/* Al editar un trade solo queda el formulario: se ocultan los filtros y la tabla */}
-      {!editId && <>
-      <div className="toolbar">
-        <button aria-expanded={filters} onClick={() => setFilters(f => !f)}>Filtros</button>
-        {!filters && assetFilter && <>
-          <span>Activo: <b>{assetFilter}</b></span>
-          <button onClick={() => setAssetFilter('')}>Quitar activo</button>
-        </>}
-        {!filters && tagFilter.tags.length > 0 && <>
-          <span>Etiquetas: <b>{tagFilter.tags.join(', ')}</b> ({tagFilter.mode === 'all' ? 'todas' : 'alguna'})</span>
-          <button onClick={() => setTagFilter({ tags: [], mode: 'any' })}>Quitar etiquetas</button>
-        </>}
-        {filters && <>
-          {SORTS.map(([k, l]) => k === 'symbol' ? (
-            <button key={k} className={assetFilter ? 'on' : ''} onClick={openAsset}>{l}{assetFilter && `: ${assetFilter}`}</button>
-          ) : k === 'tags' ? (
-            <button key={k} className={tagFilter.tags.length ? 'on' : ''} onClick={openTags}>{l}{tagFilter.tags.length > 0 && `: ${tagFilter.tags.join(', ')}`}</button>
-          ) : (
-            <button key={k} className={sort.key === k ? 'on' : ''} onClick={() => pick(k)}>
-              {l}{sort.key === k && (sort.dir === 'asc' ? ' ↑' : ' ↓')}
-            </button>
-          ))}
-        </>}
-      </div>
+        <footer className="credit">@tomarieme</footer>
+      </main>
 
-      <div className="list">
-        {sorted.map(t => (
-          <Trade key={t.id} t={t} imgs={images[t.id]} open={openId === t.id} onToggle={toggle}
-            onEdit={edit} onDelete={remove} onClose={closeTrade} onZoom={setZoom} />
-        ))}
-        {!list.length && !loading && <p className="empty">Todavía no hay trades. Cargá el primero con el botón +.</p>}
-        {list.length > 0 && !sorted.length && <p className="empty">Ningún trade coincide con los filtros aplicados.</p>}
-      </div>
-      </>}
-
-      <footer className="credit">@tomarieme</footer>
       {zoom && (
         <div className="zoom" onClick={() => setZoom(null)}>
           <img src={zoom.shots[zoom.i].src} alt={zoom.shots[zoom.i].label} />
@@ -361,6 +454,7 @@ export default function App() {
           </>}
         </div>
       )}
+
       {assetDialog && (
         <div className="modal" onClick={() => setAssetDialog(false)}>
           <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="asset-title"
@@ -377,6 +471,7 @@ export default function App() {
           </form>
         </div>
       )}
+
       {jDialog && (
         <div className="modal" onClick={() => setJDialog(null)}>
           <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="j-title"
@@ -386,7 +481,7 @@ export default function App() {
               <input autoFocus maxLength="40" value={jDialog.name} onFocus={e => e.target.select()}
                 onChange={e => setJDialog(d => ({ ...d, name: e.target.value, error: '' }))} />
             </label>
-            {jDialog.error && <p className="neg state">{jDialog.error}</p>}
+            {jDialog.error && <p className="neg hint">{jDialog.error}</p>}
             <div className="row end">
               <button type="button" onClick={() => setJDialog(null)}>Cancelar</button>
               <button className="primary">{jDialog.mode === 'new' ? 'Crear' : 'Guardar'}</button>
@@ -394,6 +489,7 @@ export default function App() {
           </form>
         </div>
       )}
+
       {tagDialog && (
         <div className="modal" onClick={() => setTagDialog(false)}>
           <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="tag-title"
@@ -423,6 +519,6 @@ export default function App() {
           </form>
         </div>
       )}
-    </main>
+    </div>
   );
 }
