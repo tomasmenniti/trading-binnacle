@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 const SLOTS = [['d1', 'Daily'], ['h4', '4h'], ['h1', '1h'], ['m15', '15min'], ['fin', 'Resultado final']];
-const TAGS = ['Lateral', 'Canal', 'Techo-Piso', 'Piso-Techo'];
+const TAGS = ['Lateral', 'Canal', 'Techo-Piso', 'Piso-Techo', 'Triángulo asc.', 'Triángulo desc.', 'Triángulo sim.'];
 const empty = () => ({ symbol: '', side: 'long', leverage: '', qty: '', tps: [], tags: [], closed: false, imgs: {}, apertura: '', cierre: '' });
 const api = (url, opts) =>
   fetch('/api' + url, { headers: { 'Content-Type': 'application/json' }, ...opts }).then(r => (r.status === 204 ? null : r.json()));
