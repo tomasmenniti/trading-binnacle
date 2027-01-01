@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 const SLOTS = [['d1', 'Daily'], ['h4', '4h'], ['h1', '1h'], ['m15', '15min'], ['fin', 'Resultado final']];
-const TAGS = ['Lateral', 'Techo-Piso', 'Piso-Techo', 'Triángulo asc.', 'Triángulo desc.', 'Triángulo sim.', 'Quiebre', 'Fakeout',
-  'Con retest', 'Sin retest', 'Canal alcista', 'Canal bajista', 'Vol. asc', 'Vol. desc', 'Cuña asc.', 'Cuña desc.', 'Bull flag', 'Bear flag', 'HCH'];
+// Etiquetas agrupadas por categoría
+const TAG_GROUPS = [
+  ['Estructura', ['Lateral', 'Canal alcista', 'Canal bajista']],
+  ['Figuras', ['Triángulo asc.', 'Triángulo desc.', 'Triángulo sim.', 'Cuña asc.', 'Cuña desc.', 'Bull flag', 'Bear flag', 'HCH']],
+  ['Otros', ['Techo-Piso', 'Piso-Techo', 'Quiebre', 'Fakeout', 'Con retest', 'Sin retest', 'Vol. asc', 'Vol. desc']],
+];
+const TAGS = TAG_GROUPS.flatMap(([, items]) => items);
 const empty = () => ({ symbol: '', side: 'long', leverage: '', qty: '', tps: [], tags: [], closed: false, imgs: {}, apertura: '', cierre: '' });
 const api = (url, opts) =>
   fetch('/api' + url, { headers: { 'Content-Type': 'application/json' }, ...opts }).then(r => (r.status === 204 ? null : r.json()));
@@ -71,15 +76,33 @@ const Icon = ({ n, size = 18, fill = false }) => (
   </svg>
 );
 
+// Selector de etiquetas (varias a la vez), separado por categorías
+const TagPicker = ({ value, onToggle, autoFocusFirst = false }) => (
+  <div className="tag-groups">
+    {TAG_GROUPS.map(([name, items]) => (
+      <div key={name} className="tag-group" role="group" aria-label={name}>
+        <span className="tag-group-name">{name}</span>
+        <div className="tags">
+          {items.map(g => (
+            <button type="button" key={g} autoFocus={autoFocusFirst && g === TAGS[0]} aria-pressed={value.includes(g)}
+              className={value.includes(g) ? 'on' : ''} onClick={() => onToggle(g)}>{g}</button>
+          ))}
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
 function Trade({ t, imgs, open, onToggle, onEdit, onDelete, onClose, onPin, onZoom }) {
   const p = pnl(t), tps = tpsOf(t);
+  const tags = TAGS.filter(g => t.tags?.includes(g)); // siempre en orden de categoría: estructura, figuras, otros
   const shots = SLOTS.filter(([k]) => imgs?.[k]).map(([k, l]) => ({ src: imgs[k], label: l }));
   return (
     <details open={open} className={(t.closed ? '' : 'live') + (t.pinned ? ' pinned' : '')}>
       <summary onClick={e => { e.preventDefault(); onToggle(t.id); }}>
         <span className="d">
           <span>{stamp(t.created_at)}</span>
-          {t.tags?.length > 0 && <span className="mini">{t.tags.map(g => <i key={g}>{g}</i>)}</span>}
+          {tags.length > 0 && <span className="mini">{tags.map(g => <i key={g}>{g}</i>)}</span>}
         </span>
         <b className="sym">{t.symbol}{t.pinned && <Icon n="pin" size={13} fill />}</b>
         <span className={'side ' + (t.side === 'long' ? 'pos' : 'neg')}>{t.side === 'long' ? 'Long' : 'Short'} {t.leverage}x</span>
@@ -92,18 +115,6 @@ function Trade({ t, imgs, open, onToggle, onEdit, onDelete, onClose, onPin, onZo
           <div className="metric"><span>Cantidad</span><b>{t.qty}</b></div>
           <div className="metric"><span>Tamaño de posición</span><b>{size(t.leverage, t.qty)}</b></div>
         </div>
-        {t.tags?.length > 0 && (
-          <section><h4>Etiquetas</h4><div className="pills">{t.tags.map(g => <span key={g} className="pill">{g}</span>)}</div></section>
-        )}
-        {tps.length > 0 && (
-          <section>
-            <h4>Take profits parciales</h4>
-            <ul className="tplist">
-              {tps.map((v, i) => <li key={i}><span>TP {i + 1}</span><b className={tone(v)}>{sgn(v)}</b></li>)}
-              <li className="total"><span>Total</span><b className={tone(p)}>{sgn(p)}</b></li>
-            </ul>
-          </section>
-        )}
         {open && imgs === undefined && <p className="loading">Cargando capturas…</p>}
         {shots.length > 0 && (
           <section>
@@ -120,12 +131,24 @@ function Trade({ t, imgs, open, onToggle, onEdit, onDelete, onClose, onPin, onZo
         )}
         {t.apertura && <section><h4>Explicación de apertura</h4><p className="note">{t.apertura}</p></section>}
         {t.cierre && <section><h4>Conclusión de cierre</h4><p className="note">{t.cierre}</p></section>}
+        {tps.length > 0 && (
+          <section>
+            <h4>Cierres parciales</h4>
+            <ul className="tplist">
+              {tps.map((v, i) => <li key={i}><span>TP {i + 1}</span><b className={tone(v)}>{sgn(v)}</b></li>)}
+              <li className="total"><span>Total</span><b className={tone(p)}>{sgn(p)}</b></li>
+            </ul>
+          </section>
+        )}
+        {tags.length > 0 && (
+          <section><h4>Etiquetas</h4><div className="pills">{tags.map(g => <span key={g} className="pill">{g}</span>)}</div></section>
+        )}
         <div className="actions">
           {!t.closed && <button onClick={() => onClose(t.id)}>Cerrar trade</button>}
           <button className={'ibtn pin' + (t.pinned ? ' on' : '')} aria-pressed={!!t.pinned} aria-label={t.pinned ? 'Quitar pin' : 'Destacar con pin'}
             title={t.pinned ? 'Quitar pin' : 'Destacar con pin'} onClick={() => onPin(t)}><Icon n="pin" fill={!!t.pinned} /></button>
-          <button className="primary" onClick={() => onEdit(t)}>Editar</button>
-          <button className="danger" onClick={() => onDelete(t.id)}>Borrar</button>
+          <button className="ibtn primary" aria-label="Editar trade" title="Editar" onClick={() => onEdit(t)}><Icon n="edit" /></button>
+          <button className="ibtn danger" aria-label="Borrar trade" title="Borrar" onClick={() => onDelete(t.id)}><Icon n="trash" /></button>
         </div>
       </div>
     </details>
@@ -191,6 +214,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [zoom]);
 
+  const menuRef = useRef(null);
+  useEffect(() => {
+    if (!filters) return;
+    const onDown = e => { if (!menuRef.current?.contains(e.target)) setFilters(false); };
+    const onKey = e => { if (e.key === 'Escape') setFilters(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [filters]);
+
   // El P&L total suma también los parciales de trades aún abiertos; el acierto cuenta solo los cerrados
   const withPnl = list.filter(t => pnl(t) != null);
   const total = withPnl.reduce((s, t) => s + pnl(t), 0);
@@ -232,7 +265,7 @@ export default function App() {
     const tps = tpsOf(form);
     // Si se cambian los TPs de un trade cerrado, vuelve a quedar abierto
     const reopen = orig?.closed && !same(tps, tpsOf(orig));
-    const body = JSON.stringify({ ...form, symbol: form.symbol.trim().toUpperCase(), tps, closed: reopen ? false : form.closed, journal_id: jid });
+    const body = JSON.stringify({ ...form, symbol: form.symbol.trim().toUpperCase(), tps, tags: TAGS.filter(g => form.tags.includes(g)), closed: reopen ? false : form.closed, journal_id: jid });
     const res = await api(editId ? `/trades/${editId}` : '/trades', { method: editId ? 'PUT' : 'POST', body });
     if (res?.error) return setError(res.error);
     setImages(m => ({ ...m, [res.id]: form.imgs }));
@@ -303,35 +336,6 @@ export default function App() {
 
         <button className="primary btn-new" aria-label={show ? 'Cancelar' : 'Nuevo trade'} title={show ? 'Cancelar' : 'Nuevo trade'}
           onClick={() => (show ? cancel() : openNew())}>{show ? 'Cancelar' : <Icon n="plus" size={24} />}</button>
-
-        <div>
-          <button className="nav" aria-expanded={filters} disabled={show} onClick={() => setFilters(f => !f)}><Icon n="filter" /><span>Filtros</span></button>
-          {filters && !show && (
-            <ul className="navlist sub">
-              {SORTS.map(([k, l]) => {
-                const isAsset = k === 'symbol', isTags = k === 'tags';
-                const active = isAsset ? !!assetFilter : isTags ? tagFilter.tags.length > 0 : sort.key === k;
-                return (
-                  <li key={k}>
-                    <button className={'nav' + (active ? ' on' : '')} onClick={isAsset ? openAsset : isTags ? openTags : () => pick(k)}>
-                      <span>{l}{!isAsset && !isTags && sort.key === k && (sort.dir === 'asc' ? ' ↑' : ' ↓')}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {(assetFilter || tagFilter.tags.length > 0) && (
-            <div className="chips">
-              {assetFilter && <button className="chip" title="Quitar filtro de activo" onClick={() => setAssetFilter('')}>Activo: {assetFilter} <Icon n="x" size={12} /></button>}
-              {tagFilter.tags.length > 0 && (
-                <button className="chip" title="Quitar filtro de etiquetas" onClick={() => setTagFilter({ tags: [], mode: 'any' })}>
-                  Etiquetas: {tagFilter.tags.join(', ')} ({tagFilter.mode === 'all' ? 'todas' : 'alguna'}) <Icon n="x" size={12} />
-                </button>
-              )}
-            </div>
-          )}
-        </div>
       </aside>
 
       <main>
@@ -340,8 +344,35 @@ export default function App() {
           <div><span>P&amp;L total</span><b className={tone(total)}>{withPnl.length ? sgn(total) : '—'}</b></div>
           <div><span>Acierto</span><b>{closed.length ? fmt((wins / closed.length) * 100, 0) + '%' : '—'}</b></div>
           <div><span>Trades</span><b>{list.length}</b></div>
+          <div className="filter-wrap" ref={menuRef}>
+            <button className={'ibtn' + (assetFilter || tagFilter.tags.length ? ' on' : '')} aria-label="Filtros y orden" title="Filtros y orden"
+              aria-expanded={filters} aria-haspopup="true" disabled={show} onClick={() => setFilters(f => !f)}><Icon n="filter" /></button>
+            {filters && !show && (
+              <div className="popover" aria-label="Filtros y orden">
+                {SORTS.map(([k, l]) => {
+                  const isAsset = k === 'symbol', isTags = k === 'tags';
+                  const active = isAsset ? !!assetFilter : isTags ? tagFilter.tags.length > 0 : sort.key === k;
+                  return (
+                    <button key={k} className={'nav' + (active ? ' on' : '')}
+                      onClick={() => { setFilters(false); if (isAsset) openAsset(); else if (isTags) openTags(); else pick(k); }}>
+                      <span>{l}{!isAsset && !isTags && sort.key === k && (sort.dir === 'asc' ? ' ↑' : ' ↓')}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
-
+        {(assetFilter || tagFilter.tags.length > 0) && (
+          <div className="chips">
+            {assetFilter && <button className="chip" title="Quitar filtro de activo" onClick={() => setAssetFilter('')}>Activo: {assetFilter} <Icon n="x" size={12} /></button>}
+            {tagFilter.tags.length > 0 && (
+              <button className="chip" title="Quitar filtro de etiquetas" onClick={() => setTagFilter({ tags: [], mode: 'any' })}>
+                Etiquetas: {tagFilter.tags.join(', ')} ({tagFilter.mode === 'all' ? 'todas' : 'alguna'}) <Icon n="x" size={12} />
+              </button>
+            )}
+          </div>
+        )}
         {show && (
           <form className="form" onSubmit={save}>
             <header className="form-head">
@@ -370,16 +401,11 @@ export default function App() {
 
             <fieldset>
               <legend>Etiquetas</legend>
-              <div className="tags">
-                {TAGS.map(g => (
-                  <button type="button" key={g} aria-pressed={form.tags.includes(g)} className={form.tags.includes(g) ? 'on' : ''}
-                    onClick={() => set('tags', TAGS.filter(x => (x === g ? !form.tags.includes(g) : form.tags.includes(x))))}>{g}</button>
-                ))}
-              </div>
+              <TagPicker value={form.tags} onToggle={g => set('tags', TAGS.filter(x => (x === g ? !form.tags.includes(g) : form.tags.includes(x))))} />
             </fieldset>
 
             <fieldset>
-              <legend>Take profits parciales</legend>
+              <legend>Cierres parciales</legend>
               {form.tps.map((v, i) => (
                 <div className="tp" key={i}>
                   <span>TP {i + 1}</span>
@@ -496,13 +522,8 @@ export default function App() {
             onClick={e => e.stopPropagation()} onKeyDown={e => e.key === 'Escape' && setTagDialog(false)}
             onSubmit={e => { e.preventDefault(); setTagFilter(tagDraft); setTagDialog(false); }}>
             <h2 id="tag-title">Filtrar por etiquetas</h2>
-            <div className="tags">
-              {TAGS.map(g => (
-                <button type="button" key={g} autoFocus={g === TAGS[0]} aria-pressed={tagDraft.tags.includes(g)}
-                  className={tagDraft.tags.includes(g) ? 'on' : ''}
-                  onClick={() => setTagDraft(d => ({ ...d, tags: TAGS.filter(x => (x === g ? !d.tags.includes(g) : d.tags.includes(x))) }))}>{g}</button>
-              ))}
-            </div>
+            <TagPicker value={tagDraft.tags} autoFocusFirst
+              onToggle={g => setTagDraft(d => ({ ...d, tags: TAGS.filter(x => (x === g ? !d.tags.includes(g) : d.tags.includes(x))) }))} />
             <div className="tags">
               <span>Coincidencia</span>
               {[['any', 'Alguna'], ['all', 'Todas']].map(([m, l]) => (
