@@ -93,65 +93,86 @@ const TagPicker = ({ value, onToggle, autoFocusFirst = false }) => (
   </div>
 );
 
-function Trade({ t, imgs, open, onToggle, onEdit, onDelete, onClose, onPin, onZoom }) {
-  const p = pnl(t), tps = tpsOf(t);
+// Fila de la lista: al hacer clic se abre el detalle del trade en un diálogo
+function TradeRow({ t, onOpen }) {
+  const p = pnl(t);
   const tags = TAGS.filter(g => t.tags?.includes(g)); // siempre en orden de categoría: estructura, figuras, otros
+  return (
+    <button type="button" className={'item' + (t.closed ? '' : ' live') + (t.pinned ? ' pinned' : '')} aria-haspopup="dialog" onClick={e => onOpen(t.id, e.currentTarget)}>
+      <span className="d">
+        <span>{stamp(t.created_at)}</span>
+        {tags.length > 0 && <span className="mini">{tags.map(g => <i key={g}>{g}</i>)}</span>}
+      </span>
+      <b className="sym">{t.symbol}{t.pinned && <Icon n="pin" size={13} fill />}</b>
+      <span className={'side ' + (t.side === 'long' ? 'pos' : 'neg')}>{t.side === 'long' ? 'Long' : 'Short'} {t.leverage}x</span>
+      <span className={'res ' + tone(p)}>{p == null ? '—' : sgn(p)}</span>
+      <span className="st">{t.closed ? 'Cerrado' : 'Abierto'}</span>
+    </button>
+  );
+}
+
+function TradeDialog({ t, imgs, onClose, onEdit, onDelete, onCloseTrade, onPin, onZoom }) {
+  const p = pnl(t), tps = tpsOf(t);
+  const tags = TAGS.filter(g => t.tags?.includes(g));
   const shots = SLOTS.filter(([k]) => imgs?.[k]).map(([k, l]) => ({ src: imgs[k], label: l }));
   return (
-    <details open={open} className={(t.closed ? '' : 'live') + (t.pinned ? ' pinned' : '')}>
-      <summary onClick={e => { e.preventDefault(); onToggle(t.id); }}>
-        <span className="d">
-          <span>{stamp(t.created_at)}</span>
-          {tags.length > 0 && <span className="mini">{tags.map(g => <i key={g}>{g}</i>)}</span>}
-        </span>
-        <b className="sym">{t.symbol}{t.pinned && <Icon n="pin" size={13} fill />}</b>
-        <span className={'side ' + (t.side === 'long' ? 'pos' : 'neg')}>{t.side === 'long' ? 'Long' : 'Short'} {t.leverage}x</span>
-        <span className={'res ' + tone(p)}>{p == null ? '—' : sgn(p)}</span>
-        <span className="st">{t.closed ? 'Cerrado' : 'Abierto'}</span>
-      </summary>
-      <div className="body">
-        <div className="metrics">
-          <div className="metric"><span>Apalancamiento</span><b>{t.leverage}x</b></div>
-          <div className="metric"><span>Cantidad</span><b>{t.qty}</b></div>
-          <div className="metric"><span>Tamaño de posición</span><b>{size(t.leverage, t.qty)}</b></div>
+    <div className="modal" onClick={onClose}>
+      <div className="detail" role="dialog" aria-modal="true" aria-labelledby="detail-title" onClick={e => e.stopPropagation()}>
+        <header className="detail-head">
+          <div>
+            <h2 id="detail-title">{t.symbol}<span className={t.side === 'long' ? 'pos' : 'neg'}>{t.side === 'long' ? 'Long' : 'Short'} {t.leverage}x</span>{t.pinned && <Icon n="pin" size={16} fill />}</h2>
+            <p className="meta">
+              <span>{stamp(t.created_at)}</span>
+              <span>Estado: <b>{t.closed ? 'cerrado' : 'abierto'}</b></span>
+              {p != null && <span>P&amp;L <b className={tone(p)}>{sgn(p)}</b></span>}
+            </p>
+          </div>
+          <button className="ibtn" autoFocus aria-label="Cerrar" title="Cerrar" onClick={onClose}><Icon n="x" /></button>
+        </header>
+        <div className="body">
+          <div className="metrics">
+            <div className="metric"><span>Apalancamiento</span><b>{t.leverage}x</b></div>
+            <div className="metric"><span>Cantidad</span><b>{t.qty}</b></div>
+            <div className="metric"><span>Tamaño de posición</span><b>{size(t.leverage, t.qty)}</b></div>
+          </div>
+          {imgs === undefined && <p className="loading">Cargando capturas…</p>}
+          {shots.length > 0 && (
+            <section>
+              <h4>Capturas</h4>
+              <div className="gallery">
+                {shots.map((s, i) => (
+                  <figure key={s.label}>
+                    <img src={s.src} alt={s.label} onClick={() => onZoom({ shots, i })} />
+                    <figcaption>{s.label}</figcaption>
+                  </figure>
+                ))}
+              </div>
+            </section>
+          )}
+          {t.apertura && <section><h4>Explicación de apertura</h4><p className="note">{t.apertura}</p></section>}
+          {t.cierre && <section><h4>Conclusión de cierre</h4><p className="note">{t.cierre}</p></section>}
+          {tps.length > 0 && (
+            <section>
+              <h4>Cierres parciales</h4>
+              <ul className="tplist">
+                {tps.map((v, i) => <li key={i}><span>TP {i + 1}</span><b className={tone(v)}>{sgn(v)}</b></li>)}
+                <li className="total"><span>Total</span><b className={tone(p)}>{sgn(p)}</b></li>
+              </ul>
+            </section>
+          )}
+          {tags.length > 0 && (
+            <section><h4>Etiquetas</h4><div className="pills">{tags.map(g => <span key={g} className="pill">{g}</span>)}</div></section>
+          )}
         </div>
-        {open && imgs === undefined && <p className="loading">Cargando capturas…</p>}
-        {shots.length > 0 && (
-          <section>
-            <h4>Capturas</h4>
-            <div className="gallery">
-              {shots.map((s, i) => (
-                <figure key={s.label}>
-                  <img src={s.src} alt={s.label} onClick={() => onZoom({ shots, i })} />
-                  <figcaption>{s.label}</figcaption>
-                </figure>
-              ))}
-            </div>
-          </section>
-        )}
-        {t.apertura && <section><h4>Explicación de apertura</h4><p className="note">{t.apertura}</p></section>}
-        {t.cierre && <section><h4>Conclusión de cierre</h4><p className="note">{t.cierre}</p></section>}
-        {tps.length > 0 && (
-          <section>
-            <h4>Cierres parciales</h4>
-            <ul className="tplist">
-              {tps.map((v, i) => <li key={i}><span>TP {i + 1}</span><b className={tone(v)}>{sgn(v)}</b></li>)}
-              <li className="total"><span>Total</span><b className={tone(p)}>{sgn(p)}</b></li>
-            </ul>
-          </section>
-        )}
-        {tags.length > 0 && (
-          <section><h4>Etiquetas</h4><div className="pills">{tags.map(g => <span key={g} className="pill">{g}</span>)}</div></section>
-        )}
         <div className="actions">
-          {!t.closed && <button onClick={() => onClose(t.id)}>Cerrar trade</button>}
+          {!t.closed && <button onClick={() => onCloseTrade(t.id)}>Cerrar trade</button>}
           <button className={'ibtn pin' + (t.pinned ? ' on' : '')} aria-pressed={!!t.pinned} aria-label={t.pinned ? 'Quitar pin' : 'Destacar con pin'}
             title={t.pinned ? 'Quitar pin' : 'Destacar con pin'} onClick={() => onPin(t)}><Icon n="pin" fill={!!t.pinned} /></button>
           <button className="ibtn primary" aria-label="Editar trade" title="Editar" onClick={() => onEdit(t)}><Icon n="edit" /></button>
           <button className="ibtn danger" aria-label="Borrar trade" title="Borrar" onClick={() => onDelete(t.id)}><Icon n="trash" /></button>
         </div>
       </div>
-    </details>
+    </div>
   );
 }
 
@@ -179,6 +200,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const jidRef = useRef(jid);
   jidRef.current = jid;
+  const triggerRef = useRef(null); // fila que abrió el detalle, para devolverle el foco al cerrarlo
   const initialRef = useRef(''); // estado inicial del formulario, para avisar si hay cambios sin guardar
 
   const openAsset = () => { setAssetDraft(assetFilter); setAssetDialog(true); };
@@ -223,6 +245,21 @@ export default function App() {
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
   }, [filters]);
+
+  // Detalle del trade en un diálogo: Esc lo cierra (salvo que esté abierto el visor de capturas),
+  // se bloquea el scroll del fondo y al cerrarlo el foco vuelve a la fila
+  const detailOpen = openId != null;
+  useEffect(() => {
+    if (!detailOpen) return;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = ''; triggerRef.current?.focus?.(); };
+  }, [detailOpen]);
+  useEffect(() => {
+    if (!detailOpen || zoom) return;
+    const onKey = e => { if (e.key === 'Escape') setOpenId(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detailOpen, zoom]);
 
   // El P&L total suma también los parciales de trades aún abiertos; el acierto cuenta solo los cerrados
   const withPnl = list.filter(t => pnl(t) != null);
@@ -273,9 +310,10 @@ export default function App() {
   };
   // Las capturas pesan: la lista llega sin imágenes y se piden recién al abrir o editar un trade
   const fetchImgs = id => api(`/trades/${id}/images`).then(r => { setImages(m => ({ ...m, [id]: r })); return r; });
-  const toggle = id => {
-    if (openId !== id && !images[id]) fetchImgs(id).catch(() => setError('No se pudieron cargar las capturas.'));
-    setOpenId(o => (o === id ? null : id));
+  const openTrade = (id, el) => {
+    triggerRef.current = el;
+    if (!images[id]) fetchImgs(id).catch(() => setError('No se pudieron cargar las capturas.'));
+    setOpenId(id);
   };
   const edit = async t => {
     let imgs = images[t.id];
@@ -283,13 +321,14 @@ export default function App() {
     try { if (!imgs) imgs = await fetchImgs(t.id); } catch { return setError('No se pudieron cargar las capturas, así que no se puede editar.'); }
     const f = { ...empty(), ...t, imgs };
     initialRef.current = JSON.stringify(f);
-    setEditId(t.id); setForm(f); setShow(true); window.scrollTo(0, 0);
+    setOpenId(null); setEditId(t.id); setForm(f); setShow(true); window.scrollTo(0, 0);
   };
   const closeTrade = async id => { await api(`/trades/${id}/status`, { method: 'PATCH', body: JSON.stringify({ closed: true }) }); load(); };
   const pinTrade = async t => { await api(`/trades/${t.id}/pin`, { method: 'PATCH', body: JSON.stringify({ pinned: !t.pinned }) }); load(); };
-  const remove = async id => { if (window.confirm('¿Borrar este trade?')) { await api(`/trades/${id}`, { method: 'DELETE' }); load(); } };
+  const remove = async id => { if (window.confirm('¿Borrar este trade?')) { await api(`/trades/${id}`, { method: 'DELETE' }); setOpenId(null); load(); } };
 
   const activeJournal = journals.find(j => j.id === jid);
+  const current = list.find(t => t.id === openId);
   const saveJournal = async e => {
     e.preventDefault();
     const isNew = jDialog.mode === 'new';
@@ -458,10 +497,7 @@ export default function App() {
 
         {!editId && (
           <div className="list">
-            {sorted.map(t => (
-              <Trade key={t.id} t={t} imgs={images[t.id]} open={openId === t.id} onToggle={toggle}
-                onEdit={edit} onDelete={remove} onClose={closeTrade} onPin={pinTrade} onZoom={setZoom} />
-            ))}
+            {sorted.map(t => <TradeRow key={t.id} t={t} onOpen={openTrade} />)}
             {!list.length && !loading && <p className="empty">Todavía no hay trades. Tocá + para cargar el primero.</p>}
             {list.length > 0 && !sorted.length && <p className="empty">Ningún trade coincide con los filtros aplicados.</p>}
           </div>
@@ -469,6 +505,11 @@ export default function App() {
 
         <footer className="credit">@tomarieme</footer>
       </main>
+
+      {current && (
+        <TradeDialog t={current} imgs={images[current.id]} onClose={() => setOpenId(null)} onEdit={edit} onDelete={remove}
+          onCloseTrade={closeTrade} onPin={pinTrade} onZoom={setZoom} />
+      )}
 
       {zoom && (
         <div className="zoom" onClick={() => setZoom(null)}>
