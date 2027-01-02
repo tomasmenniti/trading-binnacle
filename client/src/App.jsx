@@ -246,20 +246,21 @@ export default function App() {
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
   }, [filters]);
 
-  // Detalle del trade en un diálogo: Esc lo cierra (salvo que esté abierto el visor de capturas),
-  // se bloquea el scroll del fondo y al cerrarlo el foco vuelve a la fila
-  const detailOpen = openId != null;
+  // Detalle y formulario van en diálogos: Esc los cierra (el formulario pide confirmar si hay cambios sin guardar),
+  // se bloquea el scroll del fondo y, al cerrar todo, el foco vuelve al botón o a la fila que los abrió
+  const modalOpen = openId != null || show;
+  const cancelRef = useRef(null);
   useEffect(() => {
-    if (!detailOpen) return;
+    if (!modalOpen) return;
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = ''; triggerRef.current?.focus?.(); };
-  }, [detailOpen]);
+  }, [modalOpen]);
   useEffect(() => {
-    if (!detailOpen || zoom) return;
-    const onKey = e => { if (e.key === 'Escape') setOpenId(null); };
+    if (!modalOpen || zoom) return;
+    const onKey = e => { if (e.key === 'Escape') (show ? cancelRef.current() : setOpenId(null)); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [detailOpen, zoom]);
+  }, [modalOpen, zoom, show]);
 
   // El P&L total suma también los parciales de trades aún abiertos; el acierto cuenta solo los cerrados
   const withPnl = list.filter(t => pnl(t) != null);
@@ -291,10 +292,12 @@ export default function App() {
     if (JSON.stringify(form) !== initialRef.current && !window.confirm('Hay cambios sin guardar. ¿Descartarlos?')) return;
     close();
   };
-  const openNew = () => {
+  cancelRef.current = cancel;
+  const openNew = el => {
+    triggerRef.current = el;
     const f = empty();
     initialRef.current = JSON.stringify(f);
-    setForm(f); setEditId(null); setShow(true); window.scrollTo(0, 0);
+    setForm(f); setEditId(null); setShow(true);
   };
   const save = async e => {
     e.preventDefault();
@@ -321,7 +324,7 @@ export default function App() {
     try { if (!imgs) imgs = await fetchImgs(t.id); } catch { return setError('No se pudieron cargar las capturas, así que no se puede editar.'); }
     const f = { ...empty(), ...t, imgs };
     initialRef.current = JSON.stringify(f);
-    setOpenId(null); setEditId(t.id); setForm(f); setShow(true); window.scrollTo(0, 0);
+    setOpenId(null); setEditId(t.id); setForm(f); setShow(true);
   };
   const closeTrade = async id => { await api(`/trades/${id}/status`, { method: 'PATCH', body: JSON.stringify({ closed: true }) }); load(); };
   const pinTrade = async t => { await api(`/trades/${t.id}/pin`, { method: 'PATCH', body: JSON.stringify({ pinned: !t.pinned }) }); load(); };
@@ -354,18 +357,18 @@ export default function App() {
           <div className="side-head">
             <span>Bases de datos</span>
             <span className="icons">
-              <button className="ibtn" disabled={show} aria-label="Nueva base de datos" title="Nueva base de datos"
+              <button className="ibtn" aria-label="Nueva base de datos" title="Nueva base de datos"
                 onClick={() => setJDialog({ mode: 'new', name: `Base ${journals.length + 1}` })}><Icon n="plus" /></button>
-              <button className="ibtn primary" disabled={show || !activeJournal} aria-label="Renombrar base de datos" title="Renombrar base de datos"
+              <button className="ibtn primary" disabled={!activeJournal} aria-label="Renombrar base de datos" title="Renombrar base de datos"
                 onClick={() => setJDialog({ mode: 'rename', name: activeJournal.name })}><Icon n="edit" /></button>
-              <button className="ibtn danger" disabled={show || journals.length <= 1} aria-label="Borrar base de datos"
+              <button className="ibtn danger" disabled={journals.length <= 1} aria-label="Borrar base de datos"
                 title={journals.length <= 1 ? 'Tiene que quedar al menos una base de datos' : 'Borrar base de datos'} onClick={removeJournal}><Icon n="trash" /></button>
             </span>
           </div>
           <ul className="navlist" role="tablist">
             {journals.map(j => (
               <li key={j.id}>
-                <button role="tab" aria-selected={j.id === jid} disabled={show} className={'nav' + (j.id === jid ? ' on' : '')} onClick={() => setJid(j.id)}>
+                <button role="tab" aria-selected={j.id === jid} className={'nav' + (j.id === jid ? ' on' : '')} onClick={() => setJid(j.id)}>
                   <Icon n="db" /><span>{j.name}</span>
                 </button>
               </li>
@@ -373,8 +376,8 @@ export default function App() {
           </ul>
         </nav>
 
-        <button className="primary btn-new" aria-label={show ? 'Cancelar' : 'Nuevo trade'} title={show ? 'Cancelar' : 'Nuevo trade'}
-          onClick={() => (show ? cancel() : openNew())}>{show ? 'Cancelar' : <Icon n="plus" size={24} />}</button>
+        <button className="primary btn-new" aria-label="Nuevo trade" title="Nuevo trade"
+          onClick={e => openNew(e.currentTarget)}><Icon n="plus" size={24} /></button>
       </aside>
 
       <main>
@@ -385,8 +388,8 @@ export default function App() {
           <div><span>Trades</span><b>{list.length}</b></div>
           <div className="filter-wrap" ref={menuRef}>
             <button className={'ibtn' + (assetFilter || tagFilter.tags.length ? ' on' : '')} aria-label="Filtros y orden" title="Filtros y orden"
-              aria-expanded={filters} aria-haspopup="true" disabled={show} onClick={() => setFilters(f => !f)}><Icon n="filter" /></button>
-            {filters && !show && (
+              aria-expanded={filters} aria-haspopup="true" onClick={() => setFilters(f => !f)}><Icon n="filter" /></button>
+            {filters && (
               <div className="popover" aria-label="Filtros y orden">
                 {SORTS.map(([k, l]) => {
                   const isAsset = k === 'symbol', isTags = k === 'tags';
@@ -413,14 +416,19 @@ export default function App() {
           </div>
         )}
         {show && (
-          <form className="form" onSubmit={save}>
-            <header className="form-head">
-              <h2>{editId ? `Editar ${form.symbol || 'trade'}` : 'Nuevo trade'}</h2>
-              <p className="meta">
-                <span>Base de datos: <b>{activeJournal?.name}</b></span>
-                {editId && <span>Estado: <b>{form.closed ? 'cerrado' : 'abierto'}</b></span>}
-              </p>
+          <div className="modal" onClick={cancel}>
+          <form className="detail form" role="dialog" aria-modal="true" aria-labelledby="form-title" onClick={e => e.stopPropagation()} onSubmit={save}>
+            <header className="detail-head">
+              <div>
+                <h2 id="form-title">{editId ? `Editar ${form.symbol || 'trade'}` : 'Nuevo trade'}</h2>
+                <p className="meta">
+                  <span>Base de datos: <b>{activeJournal?.name}</b></span>
+                  {editId && <span>Estado: <b>{form.closed ? 'cerrado' : 'abierto'}</b></span>}
+                </p>
+              </div>
+              <button type="button" className="ibtn" aria-label="Cerrar" title="Cerrar" onClick={cancel}><Icon n="x" /></button>
             </header>
+            <div className="form-body">
 
             <fieldset>
               <legend>Operación</legend>
@@ -432,7 +440,7 @@ export default function App() {
                 ))}
               </div>
               <div className="grid3">
-                <label>Activo *<input required autoFocus={!editId} placeholder="BTCUSDT" value={form.symbol} onChange={e => set('symbol', e.target.value)} /></label>
+                <label>Activo *<input required autoFocus placeholder="BTCUSDT" value={form.symbol} onChange={e => set('symbol', e.target.value)} /></label>
                 <label>Apalancamiento *<input required type="number" step="any" min="0" placeholder="5" value={form.leverage} onChange={e => set('leverage', e.target.value)} /></label>
                 <label>Cantidad *<input required type="number" step="any" min="0" value={form.qty} onChange={e => set('qty', e.target.value)} /></label>
               </div>
@@ -487,21 +495,21 @@ export default function App() {
             </fieldset>
 
             {error && <p className="alert" role="alert">{error}</p>}
+            </div>
             <div className="form-actions">
               {editId && form.closed && <button type="button" onClick={() => set('closed', false)}>Reabrir trade</button>}
               <button type="button" onClick={cancel}>{editId ? 'Cancelar edición' : 'Cancelar'}</button>
               <button className="primary">Guardar trade</button>
             </div>
           </form>
-        )}
-
-        {!editId && (
-          <div className="list">
-            {sorted.map(t => <TradeRow key={t.id} t={t} onOpen={openTrade} />)}
-            {!list.length && !loading && <p className="empty">Todavía no hay trades. Tocá + para cargar el primero.</p>}
-            {list.length > 0 && !sorted.length && <p className="empty">Ningún trade coincide con los filtros aplicados.</p>}
           </div>
         )}
+
+        <div className="list">
+          {sorted.map(t => <TradeRow key={t.id} t={t} onOpen={openTrade} />)}
+          {!list.length && !loading && <p className="empty">Todavía no hay trades. Tocá + para cargar el primero.</p>}
+          {list.length > 0 && !sorted.length && <p className="empty">Ningún trade coincide con los filtros aplicados.</p>}
+        </div>
 
         <footer className="credit">@tomarieme</footer>
       </main>
